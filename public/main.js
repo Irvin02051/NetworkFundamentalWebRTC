@@ -1,21 +1,36 @@
 const startBtn = document.getElementById("startBtn");
 const localVideo = document.getElementById("localVideo");
+const remoteVideo = document.getElementById("remoteVideo");
 const statsBox = document.getElementById("statsBox");
 
 let currentStream = null;
 let animationFrameId = null;
+let pc1 = null;
+let pc2 = null;
 
-// Stop the previous stream and animation before starting a new one.
+// Stop the previous stream, peer connections, and animation before starting again.
 function cleanupCurrentSource() {
   if (currentStream) {
     currentStream.getTracks().forEach(track => track.stop());
     currentStream = null;
   }
 
+  if (pc1) {
+    pc1.close();
+    pc1 = null;
+  }
+
+  if (pc2) {
+    pc2.close();
+    pc2 = null;
+  }
+
   if (animationFrameId !== null) {
     cancelAnimationFrame(animationFrameId);
     animationFrameId = null;
   }
+
+  remoteVideo.srcObject = null;
 }
 
 // Create a simple animated canvas and turn it into a video stream.
@@ -56,30 +71,73 @@ function createCanvasFallbackStream() {
   return canvas.captureStream(30);
 }
 
+// Create a simple local loopback connection from pc1 to pc2.
+async function startLocalWebRTC(stream) {
+  const localPc1 = new RTCPeerConnection();
+  const localPc2 = new RTCPeerConnection();
+
+  pc1 = localPc1;
+  pc2 = localPc2;
+
+  localPc1.onicecandidate = async event => {
+    if (!event.candidate || localPc2.signalingState === "closed") return;
+    await localPc2.addIceCandidate(event.candidate);
+  };
+
+  localPc2.onicecandidate = async event => {
+    if (!event.candidate || localPc1.signalingState === "closed") return;
+    await localPc1.addIceCandidate(event.candidate);
+  };
+
+  localPc2.ontrack = event => {
+    remoteVideo.srcObject = event.streams[0];
+  };
+
+  stream.getTracks().forEach(track => {
+    localPc1.addTrack(track, stream);
+  });
+
+  const offer = await localPc1.createOffer();
+  await localPc1.setLocalDescription(offer);
+  await localPc2.setRemoteDescription(offer);
+
+  const answer = await localPc2.createAnswer();
+  await localPc2.setLocalDescription(answer);
+  await localPc1.setRemoteDescription(answer);
+}
+
 startBtn.onclick = async () => {
   cleanupCurrentSource();
   statsBox.textContent = "Requesting camera access...";
+  let stream;
+  let sourceMessage;
 
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({
+    stream = await navigator.mediaDevices.getUserMedia({
       video: true,
       audio: false
     });
 
-    currentStream = stream;
-    localVideo.srcObject = stream;
-    statsBox.textContent = "Using real camera stream.";
+    sourceMessage = "Using real camera stream.";
   } catch (error) {
     if (error.name === "NotFoundError") {
-      const fallbackStream = createCanvasFallbackStream();
-
-      currentStream = fallbackStream;
-      localVideo.srcObject = fallbackStream;
-      statsBox.textContent =
+      stream = createCanvasFallbackStream();
+      sourceMessage =
         "No camera was found. Using canvas fallback video. Connect a webcam to use a real camera.";
+    } else {
+      statsBox.textContent = `Camera error: ${error.name}: ${error.message}`;
       return;
     }
+  }
 
-    statsBox.textContent = `Camera error: ${error.name}: ${error.message}`;
+  currentStream = stream;
+  localVideo.srcObject = stream;
+  statsBox.textContent = `${sourceMessage} Starting local WebRTC connection...`;
+
+  try {
+    await startLocalWebRTC(stream);
+    statsBox.textContent = `${sourceMessage} Local WebRTC connection started.`;
+  } catch (error) {
+    statsBox.textContent = `WebRTC setup error: ${error.name}: ${error.message}`;
   }
 };
