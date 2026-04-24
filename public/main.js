@@ -1,4 +1,7 @@
 const startBtn = document.getElementById("startBtn");
+const startLoggingBtn = document.getElementById("startLoggingBtn");
+const stopLoggingBtn = document.getElementById("stopLoggingBtn");
+const downloadCsvBtn = document.getElementById("downloadCsvBtn");
 const localVideo = document.getElementById("localVideo");
 const remoteVideo = document.getElementById("remoteVideo");
 const statsBox = document.getElementById("statsBox");
@@ -10,6 +13,25 @@ let pc2 = null;
 let statsIntervalId = null;
 let lastBytesSent = null;
 let lastTimestamp = null;
+let isLoggingEnabled = false;
+let csvRows = [];
+
+const csvHeaders = [
+  "timestamp",
+  "senderBitrateKbps",
+  "senderBytesSent",
+  "senderPacketsSent",
+  "senderFramesEncoded",
+  "senderFrameWidth",
+  "senderFrameHeight",
+  "receiverBytesReceived",
+  "receiverPacketsReceived",
+  "receiverFramesDecoded",
+  "receiverFrameWidth",
+  "receiverFrameHeight",
+  "receiverJitter",
+  "receiverPacketsLost"
+];
 
 // Stop the previous stream, peer connections, and animation before starting again.
 function cleanupCurrentSource() {
@@ -85,6 +107,15 @@ function formatStatValue(value) {
   return value === undefined || value === null ? "N/A" : value;
 }
 
+function formatCsvValue(value) {
+  if (value === undefined || value === null) {
+    return "";
+  }
+
+  const text = String(value).replace(/"/g, '""');
+  return `"${text}"`;
+}
+
 function renderStats(senderStats, receiverStats) {
   const bitrateText =
     senderStats.bitrateKbps === undefined || senderStats.bitrateKbps === null
@@ -148,6 +179,49 @@ function createEmptyReceiverStats() {
   };
 }
 
+// Add one CSV row for the current 1-second sample when logging is enabled.
+function logStatsSample(senderStats, receiverStats) {
+  if (!isLoggingEnabled) {
+    return;
+  }
+
+  csvRows.push({
+    timestamp: new Date().toISOString(),
+    senderBitrateKbps: senderStats.bitrateKbps,
+    senderBytesSent: senderStats.bytesSent,
+    senderPacketsSent: senderStats.packetsSent,
+    senderFramesEncoded: senderStats.framesEncoded,
+    senderFrameWidth: senderStats.frameWidth,
+    senderFrameHeight: senderStats.frameHeight,
+    receiverBytesReceived: receiverStats.bytesReceived,
+    receiverPacketsReceived: receiverStats.packetsReceived,
+    receiverFramesDecoded: receiverStats.framesDecoded,
+    receiverFrameWidth: receiverStats.frameWidth,
+    receiverFrameHeight: receiverStats.frameHeight,
+    receiverJitter: receiverStats.jitter,
+    receiverPacketsLost: receiverStats.packetsLost
+  });
+}
+
+function downloadCsv() {
+  const csvLines = [csvHeaders.join(",")];
+
+  csvRows.forEach(row => {
+    const values = csvHeaders.map(header => formatCsvValue(row[header]));
+    csvLines.push(values.join(","));
+  });
+
+  const blob = new Blob([csvLines.join("\n")], { type: "text/csv" });
+  const downloadUrl = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+
+  link.href = downloadUrl;
+  link.download = "webrtc_pc1_pc2_stats.csv";
+  link.click();
+
+  URL.revokeObjectURL(downloadUrl);
+}
+
 async function collectStats() {
   if (!pc1 || !pc2) return;
 
@@ -203,6 +277,7 @@ async function collectStats() {
   }
 
   renderStats(senderStats, receiverStats);
+  logStatsSample(senderStats, receiverStats);
 }
 
 function startStatsCollection() {
@@ -294,4 +369,18 @@ startBtn.onclick = async () => {
   } catch (error) {
     statsBox.textContent = `WebRTC setup error: ${error.name}: ${error.message}`;
   }
+};
+
+// Start a new CSV capture session.
+startLoggingBtn.onclick = () => {
+  csvRows = [];
+  isLoggingEnabled = true;
+};
+
+stopLoggingBtn.onclick = () => {
+  isLoggingEnabled = false;
+};
+
+downloadCsvBtn.onclick = () => {
+  downloadCsv();
 };
