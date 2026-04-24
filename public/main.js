@@ -7,6 +7,9 @@ let currentStream = null;
 let animationFrameId = null;
 let pc1 = null;
 let pc2 = null;
+let statsIntervalId = null;
+let lastBytesSent = null;
+let lastTimestamp = null;
 
 // Stop the previous stream, peer connections, and animation before starting again.
 function cleanupCurrentSource() {
@@ -30,6 +33,13 @@ function cleanupCurrentSource() {
     animationFrameId = null;
   }
 
+  if (statsIntervalId !== null) {
+    clearInterval(statsIntervalId);
+    statsIntervalId = null;
+  }
+
+  lastBytesSent = null;
+  lastTimestamp = null;
   remoteVideo.srcObject = null;
 }
 
@@ -69,6 +79,108 @@ function createCanvasFallbackStream() {
 
   animationFrameId = requestAnimationFrame(drawFrame);
   return canvas.captureStream(30);
+}
+
+function formatStatValue(value) {
+  return value === undefined || value === null ? "N/A" : value;
+}
+
+function renderStats({ bitrateKbps, bytesSent, packetsSent, framesEncoded, frameWidth, frameHeight }) {
+  const bitrateText =
+    bitrateKbps === undefined || bitrateKbps === null
+      ? "N/A"
+      : bitrateKbps.toFixed(2);
+
+  statsBox.textContent =
+    `Bitrate: ${bitrateText} kbps\n` +
+    `Bytes Sent: ${formatStatValue(bytesSent)}\n` +
+    `Packets Sent: ${formatStatValue(packetsSent)}\n` +
+    `Frames Encoded: ${formatStatValue(framesEncoded)}\n` +
+    `Frame Width: ${formatStatValue(frameWidth)}\n` +
+    `Frame Height: ${formatStatValue(frameHeight)}`;
+}
+
+async function collectStats() {
+  if (!pc1) return;
+
+  const stats = await pc1.getStats();
+  let outboundVideoReport = null;
+
+  stats.forEach(report => {
+    const isVideoReport =
+      report.type === "outbound-rtp" &&
+      (report.kind === "video" || report.mediaType === "video");
+
+    if (isVideoReport) {
+      outboundVideoReport = report;
+    }
+  });
+
+  if (!outboundVideoReport) {
+    renderStats({
+      bitrateKbps: null,
+      bytesSent: null,
+      packetsSent: null,
+      framesEncoded: null,
+      frameWidth: null,
+      frameHeight: null
+    });
+    return;
+  }
+
+  const { bytesSent, packetsSent, framesEncoded, frameWidth, frameHeight, timestamp } =
+    outboundVideoReport;
+
+  let bitrateKbps = null;
+
+  if (
+    bytesSent !== undefined &&
+    timestamp !== undefined &&
+    lastBytesSent !== null &&
+    lastTimestamp !== null
+  ) {
+    const bytesDiff = bytesSent - lastBytesSent;
+    const timeDiffSeconds = (timestamp - lastTimestamp) / 1000;
+
+    if (timeDiffSeconds > 0) {
+      bitrateKbps = (bytesDiff * 8) / timeDiffSeconds / 1000;
+    }
+  }
+
+  lastBytesSent = bytesSent ?? null;
+  lastTimestamp = timestamp ?? null;
+
+  renderStats({
+    bitrateKbps,
+    bytesSent,
+    packetsSent,
+    framesEncoded,
+    frameWidth,
+    frameHeight
+  });
+}
+
+function startStatsCollection() {
+  if (statsIntervalId !== null) {
+    clearInterval(statsIntervalId);
+  }
+
+  lastBytesSent = null;
+  lastTimestamp = null;
+  renderStats({
+    bitrateKbps: null,
+    bytesSent: null,
+    packetsSent: null,
+    framesEncoded: null,
+    frameWidth: null,
+    frameHeight: null
+  });
+
+  statsIntervalId = setInterval(() => {
+    collectStats().catch(error => {
+      statsBox.textContent = `Stats error: ${error.name}: ${error.message}`;
+    });
+  }, 1000);
 }
 
 // Create a simple local loopback connection from pc1 to pc2.
@@ -136,7 +248,7 @@ startBtn.onclick = async () => {
 
   try {
     await startLocalWebRTC(stream);
-    statsBox.textContent = `${sourceMessage} Local WebRTC connection started.`;
+    startStatsCollection();
   } catch (error) {
     statsBox.textContent = `WebRTC setup error: ${error.name}: ${error.message}`;
   }
