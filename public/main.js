@@ -85,79 +85,124 @@ function formatStatValue(value) {
   return value === undefined || value === null ? "N/A" : value;
 }
 
-function renderStats({ bitrateKbps, bytesSent, packetsSent, framesEncoded, frameWidth, frameHeight }) {
+function renderStats(senderStats, receiverStats) {
   const bitrateText =
-    bitrateKbps === undefined || bitrateKbps === null
+    senderStats.bitrateKbps === undefined || senderStats.bitrateKbps === null
       ? "N/A"
-      : bitrateKbps.toFixed(2);
+      : senderStats.bitrateKbps.toFixed(2);
 
   statsBox.textContent =
+    `Sender Stats (pc1)\n` +
     `Bitrate: ${bitrateText} kbps\n` +
-    `Bytes Sent: ${formatStatValue(bytesSent)}\n` +
-    `Packets Sent: ${formatStatValue(packetsSent)}\n` +
-    `Frames Encoded: ${formatStatValue(framesEncoded)}\n` +
-    `Frame Width: ${formatStatValue(frameWidth)}\n` +
-    `Frame Height: ${formatStatValue(frameHeight)}`;
+    `Bytes Sent: ${formatStatValue(senderStats.bytesSent)}\n` +
+    `Packets Sent: ${formatStatValue(senderStats.packetsSent)}\n` +
+    `Frames Encoded: ${formatStatValue(senderStats.framesEncoded)}\n` +
+    `Frame Width: ${formatStatValue(senderStats.frameWidth)}\n` +
+    `Frame Height: ${formatStatValue(senderStats.frameHeight)}\n\n` +
+    `Receiver Stats (pc2)\n` +
+    `Bytes Received: ${formatStatValue(receiverStats.bytesReceived)}\n` +
+    `Packets Received: ${formatStatValue(receiverStats.packetsReceived)}\n` +
+    `Frames Decoded: ${formatStatValue(receiverStats.framesDecoded)}\n` +
+    `Frame Width: ${formatStatValue(receiverStats.frameWidth)}\n` +
+    `Frame Height: ${formatStatValue(receiverStats.frameHeight)}\n` +
+    `Jitter: ${formatStatValue(receiverStats.jitter)}\n` +
+    `Packets Lost: ${formatStatValue(receiverStats.packetsLost)}`;
 }
 
-async function collectStats() {
-  if (!pc1) return;
-
-  const stats = await pc1.getStats();
-  let outboundVideoReport = null;
+function findVideoReport(stats, reportType) {
+  let matchingReport = null;
 
   stats.forEach(report => {
     const isVideoReport =
-      report.type === "outbound-rtp" &&
+      report.type === reportType &&
       (report.kind === "video" || report.mediaType === "video");
 
     if (isVideoReport) {
-      outboundVideoReport = report;
+      matchingReport = report;
     }
   });
+
+  return matchingReport;
+}
+
+function createEmptySenderStats() {
+  return {
+    bitrateKbps: null,
+    bytesSent: null,
+    packetsSent: null,
+    framesEncoded: null,
+    frameWidth: null,
+    frameHeight: null
+  };
+}
+
+function createEmptyReceiverStats() {
+  return {
+    bytesReceived: null,
+    packetsReceived: null,
+    framesDecoded: null,
+    frameWidth: null,
+    frameHeight: null,
+    jitter: null,
+    packetsLost: null
+  };
+}
+
+async function collectStats() {
+  if (!pc1 || !pc2) return;
+
+  const [pc1Stats, pc2Stats] = await Promise.all([pc1.getStats(), pc2.getStats()]);
+  const outboundVideoReport = findVideoReport(pc1Stats, "outbound-rtp");
+  const inboundVideoReport = findVideoReport(pc2Stats, "inbound-rtp");
+
+  const senderStats = createEmptySenderStats();
+  const receiverStats = createEmptyReceiverStats();
 
   if (!outboundVideoReport) {
-    renderStats({
-      bitrateKbps: null,
-      bytesSent: null,
-      packetsSent: null,
-      framesEncoded: null,
-      frameWidth: null,
-      frameHeight: null
-    });
-    return;
-  }
+    lastBytesSent = null;
+    lastTimestamp = null;
+  } else {
+    const { bytesSent, packetsSent, framesEncoded, frameWidth, frameHeight, timestamp } =
+      outboundVideoReport;
 
-  const { bytesSent, packetsSent, framesEncoded, frameWidth, frameHeight, timestamp } =
-    outboundVideoReport;
+    let bitrateKbps = null;
 
-  let bitrateKbps = null;
+    if (
+      bytesSent !== undefined &&
+      timestamp !== undefined &&
+      lastBytesSent !== null &&
+      lastTimestamp !== null
+    ) {
+      const bytesDiff = bytesSent - lastBytesSent;
+      const timeDiffSeconds = (timestamp - lastTimestamp) / 1000;
 
-  if (
-    bytesSent !== undefined &&
-    timestamp !== undefined &&
-    lastBytesSent !== null &&
-    lastTimestamp !== null
-  ) {
-    const bytesDiff = bytesSent - lastBytesSent;
-    const timeDiffSeconds = (timestamp - lastTimestamp) / 1000;
-
-    if (timeDiffSeconds > 0) {
-      bitrateKbps = (bytesDiff * 8) / timeDiffSeconds / 1000;
+      if (timeDiffSeconds > 0) {
+        bitrateKbps = (bytesDiff * 8) / timeDiffSeconds / 1000;
+      }
     }
+
+    lastBytesSent = bytesSent ?? null;
+    lastTimestamp = timestamp ?? null;
+
+    senderStats.bitrateKbps = bitrateKbps;
+    senderStats.bytesSent = bytesSent;
+    senderStats.packetsSent = packetsSent;
+    senderStats.framesEncoded = framesEncoded;
+    senderStats.frameWidth = frameWidth;
+    senderStats.frameHeight = frameHeight;
   }
 
-  lastBytesSent = bytesSent ?? null;
-  lastTimestamp = timestamp ?? null;
+  if (inboundVideoReport) {
+    receiverStats.bytesReceived = inboundVideoReport.bytesReceived;
+    receiverStats.packetsReceived = inboundVideoReport.packetsReceived;
+    receiverStats.framesDecoded = inboundVideoReport.framesDecoded;
+    receiverStats.frameWidth = inboundVideoReport.frameWidth;
+    receiverStats.frameHeight = inboundVideoReport.frameHeight;
+    receiverStats.jitter = inboundVideoReport.jitter;
+    receiverStats.packetsLost = inboundVideoReport.packetsLost;
+  }
 
-  renderStats({
-    bitrateKbps,
-    bytesSent,
-    packetsSent,
-    framesEncoded,
-    frameWidth,
-    frameHeight
-  });
+  renderStats(senderStats, receiverStats);
 }
 
 function startStatsCollection() {
@@ -167,20 +212,17 @@ function startStatsCollection() {
 
   lastBytesSent = null;
   lastTimestamp = null;
-  renderStats({
-    bitrateKbps: null,
-    bytesSent: null,
-    packetsSent: null,
-    framesEncoded: null,
-    frameWidth: null,
-    frameHeight: null
-  });
+  renderStats(createEmptySenderStats(), createEmptyReceiverStats());
 
   statsIntervalId = setInterval(() => {
     collectStats().catch(error => {
       statsBox.textContent = `Stats error: ${error.name}: ${error.message}`;
     });
   }, 1000);
+
+  collectStats().catch(error => {
+    statsBox.textContent = `Stats error: ${error.name}: ${error.message}`;
+  });
 }
 
 // Create a simple local loopback connection from pc1 to pc2.
