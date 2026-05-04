@@ -13,12 +13,15 @@ let pc2 = null;
 let statsIntervalId = null;
 let lastBytesSent = null;
 let lastTimestamp = null;
+let previousSenderBitrateKbps = null;
 let isLoggingEnabled = false;
 let csvRows = [];
 
 const csvHeaders = [
   "timestamp",
   "senderBitrateKbps",
+  "bitrateChangePercent",
+  "stabilityState",
   "senderBytesSent",
   "senderPacketsSent",
   "senderFramesEncoded",
@@ -62,6 +65,7 @@ function cleanupCurrentSource() {
 
   lastBytesSent = null;
   lastTimestamp = null;
+  previousSenderBitrateKbps = null;
   remoteVideo.srcObject = null;
 }
 
@@ -116,15 +120,37 @@ function formatCsvValue(value) {
   return `"${text}"`;
 }
 
+// Compare the current sender bitrate with the previous valid bitrate sample.
+function calculateBitrateChangePercent(currentBitrateKbps, previousBitrateKbps) {
+  if (currentBitrateKbps === null || previousBitrateKbps === null) {
+    return null;
+  }
+
+  if (previousBitrateKbps === 0) {
+    return currentBitrateKbps === 0 ? 0 : 100;
+  }
+
+  return Math.abs(
+    ((currentBitrateKbps - previousBitrateKbps) / previousBitrateKbps) * 100
+  );
+}
+
 function renderStats(senderStats, receiverStats) {
   const bitrateText =
     senderStats.bitrateKbps === undefined || senderStats.bitrateKbps === null
       ? "N/A"
       : senderStats.bitrateKbps.toFixed(2);
+  const bitrateChangeText =
+    senderStats.bitrateChangePercent === undefined ||
+    senderStats.bitrateChangePercent === null
+      ? "N/A"
+      : senderStats.bitrateChangePercent.toFixed(2);
 
   statsBox.textContent =
     `Sender Stats (pc1)\n` +
     `Bitrate: ${bitrateText} kbps\n` +
+    `Bitrate Change %: ${bitrateChangeText}\n` +
+    `Stability State: ${formatStatValue(senderStats.stabilityState)}\n` +
     `Bytes Sent: ${formatStatValue(senderStats.bytesSent)}\n` +
     `Packets Sent: ${formatStatValue(senderStats.packetsSent)}\n` +
     `Frames Encoded: ${formatStatValue(senderStats.framesEncoded)}\n` +
@@ -159,6 +185,8 @@ function findVideoReport(stats, reportType) {
 function createEmptySenderStats() {
   return {
     bitrateKbps: null,
+    bitrateChangePercent: null,
+    stabilityState: "STABLE",
     bytesSent: null,
     packetsSent: null,
     framesEncoded: null,
@@ -188,6 +216,8 @@ function logStatsSample(senderStats, receiverStats) {
   csvRows.push({
     timestamp: new Date().toISOString(),
     senderBitrateKbps: senderStats.bitrateKbps,
+    bitrateChangePercent: senderStats.bitrateChangePercent,
+    stabilityState: senderStats.stabilityState,
     senderBytesSent: senderStats.bytesSent,
     senderPacketsSent: senderStats.packetsSent,
     senderFramesEncoded: senderStats.framesEncoded,
@@ -235,6 +265,7 @@ async function collectStats() {
   if (!outboundVideoReport) {
     lastBytesSent = null;
     lastTimestamp = null;
+    previousSenderBitrateKbps = null;
   } else {
     const { bytesSent, packetsSent, framesEncoded, frameWidth, frameHeight, timestamp } =
       outboundVideoReport;
@@ -255,10 +286,25 @@ async function collectStats() {
       }
     }
 
+    const bitrateChangePercent = calculateBitrateChangePercent(
+      bitrateKbps,
+      previousSenderBitrateKbps
+    );
+    const stabilityState =
+      bitrateChangePercent !== null && bitrateChangePercent > 30
+        ? "BURSTY / UNSTABLE"
+        : "STABLE";
+
     lastBytesSent = bytesSent ?? null;
     lastTimestamp = timestamp ?? null;
+    // Keep only valid bitrate samples for the next percent-change comparison.
+    if (bitrateKbps !== null) {
+      previousSenderBitrateKbps = bitrateKbps;
+    }
 
     senderStats.bitrateKbps = bitrateKbps;
+    senderStats.bitrateChangePercent = bitrateChangePercent;
+    senderStats.stabilityState = stabilityState;
     senderStats.bytesSent = bytesSent;
     senderStats.packetsSent = packetsSent;
     senderStats.framesEncoded = framesEncoded;
@@ -287,6 +333,7 @@ function startStatsCollection() {
 
   lastBytesSent = null;
   lastTimestamp = null;
+  previousSenderBitrateKbps = null;
   renderStats(createEmptySenderStats(), createEmptyReceiverStats());
 
   statsIntervalId = setInterval(() => {
