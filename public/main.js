@@ -101,7 +101,7 @@ function cleanupCurrentSource() {
   remoteVideo.srcObject = null;
 }
 
-// Create a simple animated canvas and turn it into a video stream.
+// Create a animated canvas and turn it into a video stream.
 function createCanvasFallbackStream() {
   const canvas = document.createElement("canvas");
   const context = canvas.getContext("2d");
@@ -141,7 +141,7 @@ function createCanvasFallbackStream() {
       context.fillStyle = randomColor();
       context.fillRect(40, 30, canvas.width - 80, canvas.height - 60);
 
-      // Add simple color bands so burst frames have more visual detail.
+      // Add color bands so burst frames have more visual detail.
       for (let bandIndex = 0; bandIndex < 6; bandIndex += 1) {
         context.fillStyle = randomColor();
         context.fillRect(70 + bandIndex * 85, 45, 42, canvas.height - 90);
@@ -234,7 +234,7 @@ function calculateFrameDifference(currentFrameImageData, previousFrameImageData)
   const previousPixels = previousFrameImageData.data;
   let differenceTotal = 0;
 
-  // Compare RGB channels only. Alpha is ignored because video frames are opaque.
+  // Compare RGB channels 
   for (let index = 0; index < currentPixels.length; index += 4) {
     differenceTotal += Math.abs(currentPixels[index] - previousPixels[index]);
     differenceTotal += Math.abs(currentPixels[index + 1] - previousPixels[index + 1]);
@@ -258,7 +258,7 @@ function captureFrameSample() {
   frameCanvas.height = localVideo.videoHeight;
   frameContext.drawImage(localVideo, 0, 0, frameCanvas.width, frameCanvas.height);
 
-  // Keep frame size as a simple debug value, but detect bursts from pixel changes.
+  // Keep frame size as a debug value, but detect bursts from pixel changes.
   const frameSize = frameCanvas.toDataURL().length;
   const currentFrameImageData = frameContext.getImageData(
     0,
@@ -585,7 +585,7 @@ async function collectStats() {
     controlledBitrateKbps = controlResult.controlledBitrateKbps;
     controlReason = controlResult.controlReason;
 
-    // Smooth the controlled bitrate so sudden one-sample bursts have less impact.
+    // Smooth the controlled bitrate 
     if (controlledBitrateKbps !== null) {
       smoothedBitrateKbps =
         previousSmoothedBitrateKbps === null
@@ -660,7 +660,7 @@ function startStatsCollection() {
   });
 }
 
-// Create a simple local loopback connection from pc1 to pc2.
+// Create a local loopback connection from pc1 to pc2.
 async function startLocalWebRTC(stream) {
   const localPc1 = new RTCPeerConnection();
   const localPc2 = new RTCPeerConnection();
